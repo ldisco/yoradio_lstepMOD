@@ -2383,10 +2383,29 @@ void handleIndex(AsyncWebServerRequest * request) {
   Serial.printf("[HTTP] %s\n", request->url().c_str());
   netserverLogHeap8bit("handleIndex");
 #endif
-  /* Сайт уже на плате, но домашняя сеть ещё не записана и радио в своей точке:
-   * показываем ту же простую форму ssid/pass, что и при пустой файловой системе.
-   * Иначе / уходит в настройки, и первый ввод сети с телефона часто не сохраняется. */
-  if(config.emptyFS || (network.status == SOFT_AP && config.ssidsCount == 0)){
+  /* Точка доступа и домашняя сеть ещё не записана: только ssid и пароль. */
+  if(network.status == SOFT_AP && config.ssidsCount == 0){
+    if(request->url()=="/" && request->method() == HTTP_GET){
+      request->send_P(200, "text/html", wifi_setup_html);
+      return;
+    }
+    if(request->url()=="/" && request->method() == HTTP_POST){
+      if(request->arg("ssid") != ""){
+        netserver.nsBuf[0]='\0';
+        snprintf(netserver.nsBuf, sizeof(netserver.nsBuf), "%s\t%s", request->arg("ssid").c_str(), request->arg("pass").c_str());
+        if(!config.saveWifiFromNextion(netserver.nsBuf)){
+          request->send(500, "text/plain", "Не удалось сохранить сеть");
+          return;
+        }
+        return;
+      }
+      request->send_P(200, "text/html", wifi_setup_html);
+      return;
+    }
+    request->send(404, "text/plain", "Not found");
+    return;
+  }
+  if(config.emptyFS){
     if(request->url()=="/" && request->method() == HTTP_GET ) { request->send_P(200, "text/html", emptyfs_html); return; }
     if(request->url()=="/" && request->method() == HTTP_POST) {
       if(request->arg("ssid")!="" && request->arg("pass")!=""){
@@ -2404,7 +2423,7 @@ void handleIndex(AsyncWebServerRequest * request) {
     Serial.println(request->url());
     request->send(404, "text/plain", "Not found");
     return;
-  } // end if(emptyFS или точка доступа без сохранённой сети)
+  } // end if(config.emptyFS)
 #if defined(HTTP_USER) && defined(HTTP_PASS)
   if(network.status == CONNECTED)
     if (!request->authenticate(HTTP_USER, HTTP_PASS)) {

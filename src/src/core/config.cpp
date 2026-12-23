@@ -5516,6 +5516,8 @@ bool Config::parseSsid(const char* line, char* ssid, char* pass) {
 }
 
 bool Config::saveWifiFromNextion(const char* post){
+  /* Без каталога /data файл wifi.csv не создаётся, и плата не перезагружается. */
+  if (!LittleFS.exists("/data")) LittleFS.mkdir("/data");
   File file = LittleFS.open(SSIDS_PATH, "w");
   if (!file) {
     return false;

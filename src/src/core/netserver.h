@@ -90,6 +90,29 @@ if(playMode=='player') document.getElementById("wupload").classList.add("hidden"
 </script>
 </html>
 )";
+/* Первая настройка: только имя сети и пароль. Без страницы загрузки файлов. */
+const char wifi_setup_html[] PROGMEM = R"(
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="UTF-8">
+<title>Wi-Fi</title>
+<style>
+html,body{margin:0;background:#000;color:#e3d25f;font-size:20px;font-family:sans-serif;}
+section{max-width:420px;margin:40px auto;padding:16px;text-align:center;}
+label{display:block;margin:14px 0 6px;}
+input[type=text],input[type=password]{width:90%;background:#272727;color:#e3d25f;padding:8px 12px;font-size:20px;border:1px solid #2d2d2d;border-radius:4px;}
+input[type=submit]{margin-top:22px;border:2px solid #e3d25f;color:#000;padding:8px 26px;border-radius:25px;background:#e3d25f;font-size:18px;}
+</style></head><body>
+<section>
+<p>Введите имя домашней сети и пароль</p>
+<form method="post" action="/">
+<label for="ssid">ssid</label>
+<input type="text" id="ssid" name="ssid" maxlength="30" autocomplete="off">
+<label for="pass">пароль</label>
+<input type="password" id="pass" name="pass" maxlength="40" autocomplete="off">
+<p><input type="submit" value="Сохранить"></p>
+</form>
+</section>
+</body></html>
+)";
 const char index_html[] PROGMEM = R"(
 <!DOCTYPE html>
 <html>
