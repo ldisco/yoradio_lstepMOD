@@ -3185,12 +3185,17 @@ void Config::init() {
 #if IR_PIN!=255
     irindex=-1;
 #endif
+/* SDSPI есть только когда SD включена: SDC_CS != 255 → USE_SD, объект в sdmanager.
+ * Генератор может оставить SD_SPIPINS при CS=255 — без USE_SD сборка падает:
+ * «SDSPI was not declared in this scope». */
+#ifdef USE_SD
 #if defined(SD_SPIPINS) || SD_HSPI
   #if !defined(SD_SPIPINS)
     SDSPI.begin();
   #else
     SDSPI.begin(SD_SPIPINS); // SCK, MISO, MOSI
   #endif
+#endif
 #endif
   eepromRead(EEPROM_START, store);
   // ВАЖНО ДЛЯ Serial Monitor:
