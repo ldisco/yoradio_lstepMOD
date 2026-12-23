@@ -98,12 +98,59 @@ jobs:
           print(f"Записан {path}: {len(s)} символов UTF-8")
           PY
 
+      # Чистый раннер GitHub: .pio/libdeps ещё нет. extra_scripts на первом pio run
+      # могут пропустить шрифт — в прошивку уходит стоковый 5x7 (кракозябры).
+      # Сначала качаем lib_deps, кладём наш glcdfont, потом собираем.
+      - name: Install PlatformIO libs
+        run: pio pkg install -e "${{ inputs.profile }}"
+
+      - name: Patch Cyrillic glcdfont
+        env:
+          PIOENV: ${{ inputs.profile }}
+        run: python3 tools/patch_glcdfont.py
+
       # Audio+fix (liblwip/libesp_netif) — через post:tools/patch_audio_fix_libs.py в platformio.ini.
       - name: Build firmware
         run: pio run -e "${{ inputs.profile }}"
 
       - name: Build LittleFS image
         run: pio run -e "${{ inputs.profile }}" -t buildfs
+
+      # Не отдаём ZIP, если в libdeps или в firmware.bin нет нашего 5x7.
+      - name: Verify Cyrillic glcdfont in build
+        env:
+          PIOENV: ${{ inputs.profile }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, sys
+          pioenv = os.environ["PIOENV"]
+          src = Path("src/fonts/glcdfont.c")
+          if not src.is_file():
+              print("::error::нет src/fonts/glcdfont.c")
+              sys.exit(1)
+          src_data = src.read_bytes()
+          targets = (
+              Path(f".pio/libdeps/{pioenv}/GFX Library for Arduino/src/font/glcdfont.h"),
+              Path(f".pio/libdeps/{pioenv}/Adafruit GFX Library/glcdfont.c"),
+          )
+          for t in targets:
+              if not t.is_file() or t.read_bytes() != src_data:
+                  print(f"::error::шрифт не совпал с src/fonts/glcdfont.c: {t}")
+                  sys.exit(1)
+          fw = Path(f".pio/build/{pioenv}/firmware.bin")
+          if not fw.is_file():
+              print(f"::error::нет {fw}")
+              sys.exit(1)
+          # Хвост кириллицы из src/fonts/glcdfont.c — в стоковом ASCII 5x7 его нет.
+          sig = bytes([0x7C, 0x50, 0x50, 0x50, 0x20, 0x28, 0x44, 0x54, 0x54, 0x38, 0x7C, 0x10, 0x38, 0x44, 0x38, 0x48, 0x34, 0x14, 0x14, 0x7C])
+          if sig not in fw.read_bytes():
+              print("::error::в firmware.bin нет кириллического glcdfont")
+              sys.exit(1)
+          print("glcdfont: libdeps и firmware.bin совпали с проектным шрифтом")
+          PY
+
 
       - name: Pack flash images
         env:
