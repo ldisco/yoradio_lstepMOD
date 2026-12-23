@@ -2383,7 +2383,10 @@ void handleIndex(AsyncWebServerRequest * request) {
   Serial.printf("[HTTP] %s\n", request->url().c_str());
   netserverLogHeap8bit("handleIndex");
 #endif
-  if(config.emptyFS){
+  /* Сайт уже на плате, но домашняя сеть ещё не записана и радио в своей точке:
+   * показываем ту же простую форму ssid/pass, что и при пустой файловой системе.
+   * Иначе / уходит в настройки, и первый ввод сети с телефона часто не сохраняется. */
+  if(config.emptyFS || (network.status == SOFT_AP && config.ssidsCount == 0)){
     if(request->url()=="/" && request->method() == HTTP_GET ) { request->send_P(200, "text/html", emptyfs_html); return; }
     if(request->url()=="/" && request->method() == HTTP_POST) {
       if(request->arg("ssid")!="" && request->arg("pass")!=""){
@@ -2401,7 +2404,7 @@ void handleIndex(AsyncWebServerRequest * request) {
     Serial.println(request->url());
     request->send(404, "text/plain", "Not found");
     return;
-  } // end if(config.emptyFS)
+  } // end if(emptyFS или точка доступа без сохранённой сети)
 #if defined(HTTP_USER) && defined(HTTP_PASS)
   if(network.status == CONNECTED)
     if (!request->authenticate(HTTP_USER, HTTP_PASS)) {
