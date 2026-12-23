@@ -143,6 +143,16 @@ jobs:
           if not fw.is_file():
               print(f"::error::нет {fw}")
               sys.exit(1)
+          # Без дисплея шрифт в прошивку не попадает — это не ошибка сборки.
+          dummy = False
+          mo = Path("src/myoptions.h")
+          if mo.is_file():
+              import re
+              m = re.search(r"^\s*#\s*define\s+DSP_MODEL\s+(\w+)", mo.read_text(encoding="utf-8", errors="replace"), re.M)
+              dummy = bool(m and m.group(1) == "DSP_DUMMY")
+          if dummy:
+              print("glcdfont: DSP_DUMMY, проверка firmware.bin пропущена; libdeps совпали с проектным шрифтом")
+              sys.exit(0)
           # Хвост кириллицы из src/fonts/glcdfont.c — в стоковом ASCII 5x7 его нет.
           sig = bytes([0x7C, 0x50, 0x50, 0x50, 0x20, 0x28, 0x44, 0x54, 0x54, 0x38, 0x7C, 0x10, 0x38, 0x44, 0x38, 0x48, 0x34, 0x14, 0x14, 0x7C])
           if sig not in fw.read_bytes():
