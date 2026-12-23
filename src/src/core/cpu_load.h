@@ -9,4 +9,8 @@
 // При выключенной фиче или без статистики в прошивке возвращает 0.
 int webui_freertos_cpu_percent(void);
 
+// Последний уже посчитанный % CPU БЕЗ нового семпла — для /api/sysinfo (async_tcp).
+// -1, если семплов не было дольше maxAgeMs.
+int webui_cpu_percent_cached(uint32_t maxAgeMs);
+
 #endif

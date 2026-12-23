@@ -22,6 +22,10 @@
 #include "../displays/tools/l10n.h"
 #include "config.h" // scheduleChangeModeTask
 #include "cpu_load.h" // webui_freertos_cpu_percent — полоска CPU в WebUI
+// Для /api/sysinfo (сервисное окно): куча/PSRAM, аптайм 64 бит, датчик температуры.
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <soc/soc_caps.h>
 
 /* Classic ESP32 (Aiwushka/Wrover): фиксы остаются; Serial-диагностика — макрос YORADIO_CLASSIC_HTTP_HEAP_DIAG. */
 #if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -1184,6 +1188,78 @@ webserver.on("/api/current-fact", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(response);
 });
 
+// Сервисное окно WebUI (удержание на часах) — только чтение, без пароля.
+// В async_tcp нельзя: LittleFS, сеть, мьютексы, длинные циклы — только готовые счётчики.
+webserver.on("/api/sysinfo", HTTP_GET, [](AsyncWebServerRequest *request) {
+    extern TrackFacts trackFactsPlugin;
+    extern volatile bool g_audioFormatFlacActive;
+    extern bool g_coverTaskRunning;
+    extern volatile bool g_modeSwitching;
+    extern bool isPlaylistBusy();
+
+    const unsigned heapFree = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const unsigned heapMax  = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    const unsigned heapMin  = (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    const unsigned psTotal = (unsigned)ESP.getPsramSize();
+    const unsigned psFree  = psTotal ? (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0u;
+    const unsigned psMax   = psTotal ? (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) : 0u;
+    const unsigned long upSec = (unsigned long)(esp_timer_get_time() / 1000000ULL);
+
+    char tempStr[12];
+    strcpy(tempStr, "null");
+#if !defined(CONFIG_IDF_TARGET_ESP32) && SOC_TEMP_SENSOR_SUPPORTED
+    {
+      const float tC = temperatureRead();
+      if (tC > -40.0f && tC < 125.0f) snprintf(tempStr, sizeof(tempStr), "%.1f", (double)tC);
+    }
+#endif
+
+    const bool playing = (player.status() == PLAYING);
+    int bufPct = -1;
+    if (playing && player.isRunning()) {
+      const uint32_t total = player.getInBufferSize();
+      if (total > 0) bufPct = (int)(((uint64_t)player.inBufferFilled() * 100u) / total);
+    }
+
+    unsigned dlnaBusy = 0;
+    char dlnaPhase[16] = "";
+#ifdef USE_DLNA
+    {
+      const DlnaWorkerStatus ds = dlnaWorker.status();
+      dlnaBusy = ds.busy ? 1u : 0u;
+      dlnaJsonEscape(ds.phase, dlnaPhase, sizeof(dlnaPhase));
+    }
+#endif
+
+    const int cpuPct = webui_cpu_percent_cached(15000u);
+
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+      "{\"ver\":\"%s\",\"up\":%lu,\"cpu\":%d,"
+      "\"heapFree\":%u,\"heapMax\":%u,\"heapMin\":%u,"
+      "\"psTotal\":%u,\"psFree\":%u,\"psMax\":%u,"
+      "\"rssi\":%d,\"wifi\":%u,\"temp\":%s,"
+      "\"mode\":%u,\"playing\":%u,\"buf\":%d,\"flac\":%u,"
+      "\"recov\":%u,\"cover\":%u,\"facts\":%u,\"plBusy\":%u,\"modeSw\":%u,"
+      "\"dlna\":%u,\"dlnaPhase\":\"%s\"}",
+      YOVERSION, upSec, cpuPct,
+      heapFree, heapMax, heapMin,
+      psTotal, psFree, psMax,
+      netserver.getRSSI(), (WiFi.status() == WL_CONNECTED) ? 1u : 0u, tempStr,
+      (unsigned)config.getMode(), playing ? 1u : 0u, bufPct, g_audioFormatFlacActive ? 1u : 0u,
+      player.isWebStreamRecovering() ? 1u : 0u,
+      g_coverTaskRunning ? 1u : 0u,
+      trackFactsPlugin.isRequestActive() ? 1u : 0u,
+      isPlaylistBusy() ? 1u : 0u,
+      g_modeSwitching ? 1u : 0u,
+      dlnaBusy, dlnaPhase);
+
+    AsyncWebServerResponse *response = request->beginResponse(200, "application/json", buf);
+    response->addHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    response->addHeader("Connection", "close");
+    request->send(response);
+});
+
 // player.html — отдаём из PSRAM если кэш доступен (критично для мобильных)
 webserver.on("/player.html", HTTP_GET, [](AsyncWebServerRequest *request) {
     if (psramBufIsGzip(g_psramPlayerHtml, g_psramPlayerHtmlSize)) {
@@ -1576,26 +1652,32 @@ void NetServer::processQueue(){
                                   config.store.favOnly); 
                                   break;
       case GETTRACKFACTS: {
-                                  // Mask API key for security
-                                  String keyHolder = (strlen(config.store.geminiApiKey) > 0) ? "********" : "";
-                                  // Буфер под три proxy URL + флаги UI + factsTlsRisk.
+                                  // Ключи наружу не отдаём: только «********», если слот заполнен.
+                                  // tfkey — текущий провайдер; tfkeyg/d/q/l — слоты по провайдерам.
+                                  #define TF_KEY_MASK(s) ((s)[0] ? "********" : "")
                                   char tfBuf[640];
                                   snprintf(tfBuf, sizeof(tfBuf),
                                     "{\"tfen\":%d,\"tfkey\":\"%s\",\"tflang\":%d,\"tfcount\":%d,\"tfprovider\":%d,"
                                     "\"tfproxyg\":\"%.63s\",\"tfproxyq\":\"%.63s\",\"tfproxyd\":\"%.63s\","
+                                    "\"tfkeyg\":\"%s\",\"tfkeyd\":\"%s\",\"tfkeyq\":\"%s\",\"tfkeyl\":\"%s\","
                                     "\"tfpuiG\":%d,\"tfpuiQ\":%d,\"tfpuiD\":%d,\"factsTlsRisk\":%d}",
                                   config.store.trackFactsEnabled ? 1 : 0,
-                                  keyHolder.c_str(),
+                                  TF_KEY_MASK(config.trackFactsKeyFor(config.store.trackFactsProvider)),
                                   config.store.trackFactsLang,
                                   config.store.trackFactsCount,
                                   config.store.trackFactsProvider,
                                   config.store.trackFactsProxyGemini,
                                   config.store.trackFactsProxyGroq,
                                   config.store.trackFactsProxyDeepSeek,
+                                  TF_KEY_MASK(config.store.geminiApiKey),
+                                  TF_KEY_MASK(config.store.trackFactsKeyDeepSeek),
+                                  TF_KEY_MASK(config.store.trackFactsKeyGroq),
+                                  TF_KEY_MASK(config.store.trackFactsKeyLastFm),
                                   TRACKFACTS_PROXY_UI_GEMINI,
                                   TRACKFACTS_PROXY_UI_GROQ,
                                   TRACKFACTS_PROXY_UI_DEEPSEEK,
                                   trackFactsHttpsNeedsRiskDialog() ? 1 : 0);
+                                  #undef TF_KEY_MASK
                                   if (websocket.count() > 0) {
                                     if (clientId == 0) websocket.textAll(tfBuf);
                                     else websocket.text(clientId, tfBuf);
@@ -1835,6 +1917,13 @@ void NetServer::loop() {
 #endif
   // Сразу убираем DISCONNECTED-зомби до processQueue — иначе гонка text() vs delete.
   websocket.purgeDisconnected();
+  // Toast фактов только отсюда (задача loop): sendStatus из FactsTask/WS лишь кладёт JSON в слот.
+  {
+    char tfToast[256];
+    if (TrackFacts::takePendingWebToast(tfToast, sizeof(tfToast))) {
+      wsSendLocked(0, tfToast);
+    }
+  }
   processQueue();
   // Периодический ПРОТОКОЛЬНЫЙ keepalive для WebSocket.
   // Ранее отправляли текстовый JSON {"pong":1}, но это не WebSocket ping frame.

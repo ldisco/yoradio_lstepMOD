@@ -159,7 +159,7 @@ TrackFacts::TrackFacts()
     isRequestInProgress(false), _activeRequestEpoch(0), _enabled(false),
     currentSource(FactSource::ITUNES),
     _effectiveSource(FactSource::ITUNES),
-    currentLanguage(FactLanguage::AUTO), geminiApiKey(""),
+    currentLanguage(FactLanguage::AUTO),
     factsPerTrack(3), factRequestCounter(0),
     trackChangeMs(0), autoRequestDone(false),
     manualRequestPending(false), manualRequestAtMs(0),
@@ -475,7 +475,7 @@ void TrackFacts::on_ticker() {
     // Временно храним загруженные факты, чтобы не блокировать надолго основную петлю
     std::vector<String> tmpFacts;
     if (getFactsFromCache(trackKey, tmpFacts) &&
-        factsCacheUsableForCurrentProvider(currentSource, geminiApiKey, tmpFacts)) {
+        factsCacheUsableForCurrentProvider(currentSource, apiKeyFor(currentSource), tmpFacts)) {
       if (xSemaphoreTake(_factsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         currentFacts = tmpFacts;
 
@@ -800,7 +800,7 @@ void TrackFacts::syncProviderSettings() {
       trackFactsEffectiveProxyDeepSeek(config.store.trackFactsProxyDeepSeek);
   for (int i = 0; i < 6; i++) {
     if (_providers[i]) {
-      _providers[i]->setApiKey(geminiApiKey);
+      _providers[i]->setApiKey(_apiKeys[i]);
       _providers[i]->setLanguage(pLang);
       if (i == static_cast<int>(FactSource::GEMINI)) {
         _providers[i]->setProxyBase(proxyGemini);
@@ -820,7 +820,7 @@ void TrackFacts::syncProviderSettings() {
 // [v0.4.2] Теперь уведомляем пользователя о причине переключения.
 void TrackFacts::checkFailover() {
   FactProvider* provider = getProvider(currentSource);
-  if (provider && provider->needsApiKey() && geminiApiKey.length() == 0) {
+  if (provider && provider->needsApiKey() && apiKeyFor(currentSource).length() == 0) {
     // Используем iTunes вместо провайдера без ключа
     _effectiveSource = FactSource::ITUNES;
     _failoverActive = true;
@@ -853,22 +853,43 @@ void TrackFacts::dropManualRequestWithToast(const char* msg, bool isError) {
   _manualMoreFragmentsUi = false;
 }
 
-// [v0.4.2] Метод отправки статуса в WebUI через WebSocket
+// Слот отложенного toast для WebUI.
+// AsyncWebSocket не потокобезопасен: sendStatus зовут из FactsTask / WS-команды / loop.
+// Прямой textAll из чужих задач параллельно с processQueue → CORRUPT HEAP в
+// ~AsyncWebSocketMultiMessage. Здесь только кладём JSON; шлёт NetServer::loop().
+static portMUX_TYPE s_webToastMux = portMUX_INITIALIZER_UNLOCKED;
+static char s_webToastBuf[256];
+static bool s_webToastPending = false;
+
+bool TrackFacts::takePendingWebToast(char* out, size_t outSize) {
+  if (out == nullptr || outSize == 0) return false;
+  bool has = false;
+  portENTER_CRITICAL(&s_webToastMux);
+  if (s_webToastPending) {
+    strlcpy(out, s_webToastBuf, outSize);
+    s_webToastPending = false;
+    has = true;
+  }
+  portEXIT_CRITICAL(&s_webToastMux);
+  return has;
+}
+
 void TrackFacts::sendStatus(const char* msg, bool isError) {
   if (msg == nullptr) return;
-  
-  // Формируем JSON пакет: {"toast": "текст", "isErr": 0/1}
-  // Ограничиваем длину msg (%.200s), чтобы не переполнить buf и не раздуть WebSocket-кадр.
+
+  // JSON: {"toast": "текст", "isErr": 0/1}; %.200s — не раздувать кадр WS.
   char buf[256];
   snprintf(buf, sizeof(buf), "{\"toast\": \"%.200s\", \"isErr\": %d}", msg, isError ? 1 : 0);
-  
-  // [v0.4.4] Отправляем всем подключенным веб-клиентам
-  websocket.textAll(buf);
-  
-  // Cover-SS (свайп): та же причина на TFT, чтобы не смотреть только в веб.
+
+  // В сокет не пишем — слот заберёт NetServer::loop() перед processQueue().
+  portENTER_CRITICAL(&s_webToastMux);
+  memcpy(s_webToastBuf, buf, sizeof(s_webToastBuf));
+  s_webToastPending = true;
+  portEXIT_CRITICAL(&s_webToastMux);
+
+  // Cover-SS (свайп): та же причина на TFT, не только веб.
   trackFactsShowDisplayToast(msg, isError ? 5000u : 4000u, false);
-  
-  // Дублируем в Serial для монитора
+
   Serial.printf("[TrackFacts] Toast: %s\n", msg);
 }
 
@@ -1143,7 +1164,7 @@ void TrackFacts::fetchTask(void* parameter) {
                     (int)userAi);
     } else if (trackFactsIsAiSource(userAi) && (slot == 1 || slot >= 3)) {
       // Явно AI-слоты (на случай если failover ранее подменил effective).
-      if (instance->geminiApiKey.length() > 0) {
+      if (instance->apiKeyFor(userAi).length() > 0) {
         sourceToUse = userAi;
       }
     }
@@ -1193,7 +1214,7 @@ void TrackFacts::fetchTask(void* parameter) {
       // Слот 2 серии AI: iTunes пуст/ошибка → повтор выбранным AI.
       if (slot2PreferItunes && (!result.success || result.fact.length() == 0)) {
         FactProvider* aiProv = instance->getProvider(userAi);
-        if (aiProv && instance->geminiApiKey.length() > 0) {
+        if (aiProv && instance->apiKeyFor(userAi).length() > 0) {
           Serial.printf("[TrackFacts] slot2 iTunes miss → fallback AI %s\n", aiProv->name());
           sourceToUse = userAi;
           provider = aiProv;
@@ -1804,7 +1825,7 @@ void TrackFacts::setProvider(uint8_t provider) {
 
     FactProvider* newProv = getProvider(currentSource);
     const bool needsKeyButEmpty =
-      newProv && newProv->needsApiKey() && geminiApiKey.length() == 0;
+      newProv && newProv->needsApiKey() && apiKeyFor(currentSource).length() == 0;
     // Пока пользователь вводит ключ в настройках — не спамим тостом failover и не форсим немедленный SSL.
     _suppressFailoverToastUntilMs = needsKeyButEmpty ? (millis() + 90000u) : 0u;
 
@@ -1828,11 +1849,19 @@ void TrackFacts::setProvider(uint8_t provider) {
   }
 }
 
-void TrackFacts::setGeminiApiKey(const String& key) {
-  geminiApiKey = key;
-  // Если ключ был установлен, сбрасываем failover —
-  // теперь провайдер может работать нормально
-  if (key.length() > 0) {
+const String& TrackFacts::apiKeyFor(FactSource src) const {
+  static const String kEmpty;
+  const int idx = static_cast<int>(src);
+  if (idx < 0 || idx > 5) return kEmpty;
+  return _apiKeys[idx];
+}
+
+void TrackFacts::reloadApiKeys() {
+  // Слоты EEPROM → RAM. Индексы FactSource = номера trackFactsProvider (0..4).
+  for (int i = 0; i < 6; i++) {
+    _apiKeys[i] = String(config.trackFactsKeyFor(static_cast<uint8_t>(i)));
+  }
+  if (apiKeyFor(currentSource).length() > 0) {
     _failoverActive = false;
     _failoverNotified = false;
     _suppressFailoverToastUntilMs = 0;
@@ -2057,7 +2086,7 @@ bool TrackFacts::requestManualFact(String* rejectReason) {
     String trackKey = generateTrackKey(artist, title);
     std::vector<String> cachedFacts;
     if (getFactsFromCache(trackKey, cachedFacts) &&
-        factsCacheUsableForCurrentProvider(currentSource, geminiApiKey, cachedFacts)) {
+        factsCacheUsableForCurrentProvider(currentSource, apiKeyFor(currentSource), cachedFacts)) {
       const size_t n = cachedFacts.size();
       const bool cacheStopsHere =
           n >= (size_t)factsPerTrack || (!isIterativeSource(_effectiveSource) && n > 0);

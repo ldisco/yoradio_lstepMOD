@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_service.h"
 
 DlnaService dlnaService;
@@ -56,3 +59,4 @@ bool DlnaService::ready() const {
   // Минимальный критерий готовности: задан host и control URL
   return _host.length() > 0 && _controlUrl.length() > 0;
 }
+#endif // USE_DLNA

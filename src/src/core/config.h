@@ -65,7 +65,7 @@ void yoEepromTryIdleFlush();
   #define ESP_ARDUINO_3 1
 #endif
 
-#define CONFIG_VERSION  14  /* +1: trackFactsProxyDeepSeek (VPS AI proxy) */
+#define CONFIG_VERSION  15  /* +1: отдельные API-ключи TrackFacts DeepSeek/Groq/Last.fm */
 
 /** Время последней активности веб-потока (мс), обновляется из audio_stream_activity. Используется watchdog'ом. */
 extern volatile uint32_t g_lastWebStreamActivityMs;
@@ -223,6 +223,11 @@ struct config_t
   uint64_t  sdCardFingerprint;
   // VPS-прокси DeepSeek (добавлено в конец struct — миграция 13→14 без сдвига старых полей).
   char      trackFactsProxyDeepSeek[TRACKFACTS_PROXY_URL_LENGTH];
+  // Отдельные API-ключи TrackFacts (миграция 14→15, в конец struct).
+  // Слот Gemini — прежнее поле geminiApiKey. Раньше ключ был один на всех провайдеров.
+  char      trackFactsKeyDeepSeek[GEMINI_KEY_LENGTH];
+  char      trackFactsKeyGroq[GEMINI_KEY_LENGTH];
+  char      trackFactsKeyLastFm[GEMINI_KEY_LENGTH];
 };
 
 #if IR_PIN!=255
@@ -395,13 +400,16 @@ class Config {
     void setShowweather(bool val);
     void setWeatherKey(const char *val);
     void setTrackFactsEnabled(bool val);
-    void setGeminiApiKey(const char *val);
     void setTrackFactsLang(uint8_t val);
     void setTrackFactsCount(uint8_t val);
     void setTrackFactsProvider(uint8_t val);
     void setTrackFactsProxyGemini(const char *val);
     void setTrackFactsProxyGroq(const char *val);
     void setTrackFactsProxyDeepSeek(const char *val);
+    // API-ключ TrackFacts по провайдеру (0=Gemini, 1=DeepSeek, 3=Last.fm, 4=Groq).
+    // iTunes (2) / неизвестные: getter "", setter ничего не пишет.
+    const char* trackFactsKeyFor(uint8_t prov) const;
+    void setTrackFactsKeyFor(uint8_t prov, const char *val);
     void setSDpos(uint32_t val);
 #if IR_PIN!=255
     void setIrBtn(int val);
@@ -454,7 +462,10 @@ class Config {
       }
       if(commit)
         yoEepromCommit();
-      if (field == store.geminiApiKey || field == store.weatherkey) {
+      // Секреты (слоты API-ключей TrackFacts + погода) в Serial не печатаем — только длину.
+      if (field == store.geminiApiKey || field == store.weatherkey ||
+          field == store.trackFactsKeyDeepSeek || field == store.trackFactsKeyGroq ||
+          field == store.trackFactsKeyLastFm) {
         Serial.printf("[saveValue] Saving value: (secret) len=%zu, EEPROM bytes=%zu\n", valueLen, N);
       } else {
         Serial.printf("[saveValue] Saving value: '%s' (len=%zu, EEPROM bytes=%zu)\n", value, valueLen, N);

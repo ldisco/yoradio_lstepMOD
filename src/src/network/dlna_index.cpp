@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_index.h"
 
 #include <LittleFS.h>
@@ -285,3 +288,4 @@ bool DlnaIndex::rebuildIndexFileLocked() {
   playlist.close();
   return true;
 }
+#endif // USE_DLNA

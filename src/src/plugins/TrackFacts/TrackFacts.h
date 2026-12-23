@@ -43,7 +43,8 @@ public:
   // Методы для изменения конфигурации извне (например, из web-сервера)
   void setFactSource(FactSource source);
   void setProvider(uint8_t provider);  // Установка провайдера по индексу из веб-морды
-  void setGeminiApiKey(const String& key);
+  /** Перечитать API-ключи всех провайдеров из config.store. */
+  void reloadApiKeys();
   void setLanguage(FactLanguage lang);
   void setFactCount(uint8_t count);    // Настройка количества фактов на один трек (1-5)
   void setEnabled(bool enabled);
@@ -58,9 +59,11 @@ public:
   /** true — для текущего трека ещё ожидаются доп. факты (серия N>1 у Gemini/DeepSeek/Groq); для /api/current-fact и WebUI. */
   bool isMultiFactGatherOngoing();
   
-  // [v0.4.2] Система уведомлений (Toast)
-  // Отправляет статусное сообщение в WebUI через WebSocket
+  // Система уведомлений (Toast) в WebUI через WebSocket.
+  // sendStatus только кладёт JSON в слот; в сокет шлёт NetServer::loop().
   void sendStatus(const char* msg, bool isError = false);
+  // Забрать отложенный toast. Вызывать только из NetServer::loop().
+  static bool takePendingWebToast(char* out, size_t outSize);
 
   // Методы для получения текущих настроек
   bool isEnabled() const { return _enabled; }
@@ -120,7 +123,9 @@ private:
   FactSource currentSource;           // Провайдер, выбранный пользователем
   FactSource _effectiveSource;        // Реально используемый провайдер (может отличаться при failover)
   FactLanguage currentLanguage;
-  String geminiApiKey;
+  // API-ключи по индексу FactSource (Gemini=0, DeepSeek=1, LastFM=3, Groq=4).
+  String _apiKeys[6];
+  const String& apiKeyFor(FactSource src) const;
   uint8_t factsPerTrack;              // Сколько всего фактов нужно собрать для одного трека
   uint16_t factRequestCounter;
   uint32_t trackChangeMs;        // Время начала текущего трека

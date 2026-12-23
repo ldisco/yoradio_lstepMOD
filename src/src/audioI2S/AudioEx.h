@@ -71,6 +71,13 @@ extern __attribute__((weak)) void audio_stream_activity(void);
  * Audio-библиотека не зависит от WebUI/display, а core сам решает, как уведомить пользователя.
  */
 extern __attribute__((weak)) void audio_recovery_started(void);
+/*
+ * Stream lost на chunked-потоке (Transfer-Encoding: chunked, напр. Roxy FLAC HTTPS).
+ * Мягкий httpPrint() не сбрасывает разбор чанков → «chunk count error» и тишина ~20 с.
+ * Core может поставить полный recovery (PR_PLAY, как watchdog).
+ * true = recovery принят (мягкий путь не делаем); false = cooldown/не WEB → мягкий путь.
+ */
+extern __attribute__((weak)) bool audio_stream_lost_full_recovery(void);
 //----------------------------------------------------------------------------------------------------------------------
 
 class AudioBuffer {

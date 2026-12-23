@@ -6287,8 +6287,9 @@ void Audio::setTone(int8_t gainLowPass, int8_t gainBandPass, int8_t gainHighPass
     if(gainHighPass > 0) m_gain2 = map(gainHighPass, 0, 16, 0, 8);
     else m_gain2 = gainHighPass;
 
-    // gain, attenuation (set in digital filters)
-    int db = max(m_gain0, max(m_gain1, m_gain2)) + 10;
+    // gain, attenuation (set in digital filters).
+    // Запас headroom: было +10 (~−10 дБ при EQ=0); поле Technics → +5 (~−5 дБ).
+    int db = max(m_gain0, max(m_gain1, m_gain2)) + 5;
     m_corr = pow10f((float)db / 20);
 
     IIR_calculateCoefficients(m_gain0, m_gain1, m_gain2);
@@ -7176,6 +7177,18 @@ boolean Audio::streamDetection(uint32_t bytesAvail) {
         if(m_sdet.cnt_lost == 10) { // 10 с без данных — считаем поток потерянным
             m_sdet.cnt_lost = 0;
             AUDIO_INFO("Stream lost -> try new connection");
+            /*
+             * Chunked-поток: мягкий httpPrint() продолжает разбор чанков со старыми
+             * счётчиками → «chunk count error» и ещё ~20 с тишины до watchdog.
+             * Сразу просим у core полный recovery (тот же PR_PLAY, что даёт watchdog).
+             * Вызов ДО подъёма m_f_webStreamRecovering: иначе requestWebRecovery() откажет.
+             * Если core отказал (cooldown / не WEB / уже подключается) — ниже старый путь.
+             * Не-chunked (обычный Icecast MP3/AAC) не затрагиваем.
+             */
+            if(m_f_chunked && audio_stream_lost_full_recovery && audio_stream_lost_full_recovery()) {
+                AUDIO_INFO("Stream lost (chunked) -> full recovery requested");
+                return true;
+            }
             /*
              * Помечаем внутренний reconnect ДО сетевого вызова.
              * Пока флаг поднят, внешний watchdog/auto-retry не имеет права ставить

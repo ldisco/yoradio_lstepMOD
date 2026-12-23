@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_worker.h"
 
 #include "dlna_desc.h"
@@ -666,4 +669,4 @@ DlnaListSnapshot DlnaWorker::lastListSnapshot() const {
   }
   return copy;
 }
-
+#endif // USE_DLNA

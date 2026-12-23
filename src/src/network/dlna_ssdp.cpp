@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_ssdp.h"
 #include <WiFiUdp.h>
 
@@ -144,3 +147,4 @@ DlnaSsdpResult DlnaSsdp::discover(uint32_t timeoutMs, const char* expectedHost) 
   if (!result.ok && fallbackResult.ok) result = fallbackResult;
   return result;
 }
+#endif // USE_DLNA

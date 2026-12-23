@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_http_guard.h"
 
 SemaphoreHandle_t DlnaHttpGuard::_mutex = NULL;
@@ -37,3 +40,4 @@ DlnaHttpScopedLock::~DlnaHttpScopedLock() {
     DlnaHttpGuard::leave();
   }
 }
+#endif // USE_DLNA

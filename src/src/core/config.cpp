@@ -177,6 +177,19 @@ void audio_recovery_started(void) {
   }
 }
 
+bool audio_stream_lost_full_recovery(void) {
+  /*
+   * Stream lost на chunked: вместо мягкого httpPrint() (ломает разбор чанков)
+   * ставим полный coordinated recovery — тот же PR_PLAY, что watchdog ~через 20 с.
+   * Защиты (WEB, wasPlaying, cooldown, смена режима) — внутри requestWebRecovery();
+   * при отказе Audio уходит в старый мягкий путь. При успехе — та же уборка, что
+   * у мягкого пути (Cover/Facts + короткий Wi‑Fi grace). Контекст: PlayerTask.
+   */
+  if (!player.requestWebRecovery("stream-lost-chunked")) return false;
+  audio_recovery_started();
+  return true;
+}
+
 // === Асинхронное переключение режимов (WEB <-> SD) ===
 // Задача: убрать фризы WebUI при переключении режимов.
 // Проблема: Config::changeMode() может выполнять тяжёлые операции (SD mount, индекс),
@@ -3486,6 +3499,26 @@ void Config::_setupVersion(){
       memset(store.trackFactsProxyDeepSeek, 0, TRACKFACTS_PROXY_URL_LENGTH);
       eepromWrite(EEPROM_START, store);
       break;
+    case 14: {
+      /* Отдельные API-ключи TrackFacts. Новые слоты сначала обнуляем (мусор EEPROM).
+       * Старый общий ключ в geminiApiKey принадлежит текущему провайдеру:
+       * DeepSeek/Last.fm/Groq → перенос в его слот, Gemini очищаем;
+       * Gemini/iTunes/прочее → ключ остаётся в слоте Gemini. */
+      memset(store.trackFactsKeyDeepSeek, 0, GEMINI_KEY_LENGTH);
+      memset(store.trackFactsKeyGroq, 0, GEMINI_KEY_LENGTH);
+      memset(store.trackFactsKeyLastFm, 0, GEMINI_KEY_LENGTH);
+      store.geminiApiKey[GEMINI_KEY_LENGTH - 1] = '\0';
+      char* dst = nullptr;
+      if (store.trackFactsProvider == 1) dst = store.trackFactsKeyDeepSeek;
+      else if (store.trackFactsProvider == 3) dst = store.trackFactsKeyLastFm;
+      else if (store.trackFactsProvider == 4) dst = store.trackFactsKeyGroq;
+      if (dst) {
+        memcpy(dst, store.geminiApiKey, GEMINI_KEY_LENGTH);
+        memset(store.geminiApiKey, 0, GEMINI_KEY_LENGTH);
+      }
+      eepromWrite(EEPROM_START, store);
+      break;
+    }
     default:
       break;
   }
@@ -4424,14 +4457,6 @@ void Config::setTrackFactsEnabled(bool val){
   saveValue(&store.trackFactsEnabled, val);
 }
 
-void Config::setGeminiApiKey(const char *val){
-  // Используем saveValue - точно как для weatherkey
-  // Это гарантирует правильное сохранение отдельного поля
-  saveValue(store.geminiApiKey, val, GEMINI_KEY_LENGTH);
-  display.putRequest(NEWMODE, CLEAR);
-  display.putRequest(NEWMODE, PLAYER);
-}
-
 void Config::setTrackFactsLang(uint8_t val){
   saveValue(&store.trackFactsLang, val);
   Serial.printf("[setTrackFactsLang] Set to: %d\n", val);
@@ -4456,6 +4481,30 @@ void Config::setTrackFactsProxyGroq(const char *val){
 
 void Config::setTrackFactsProxyDeepSeek(const char *val){
   saveValue(store.trackFactsProxyDeepSeek, val ? val : "", TRACKFACTS_PROXY_URL_LENGTH);
+}
+
+// Ключ TrackFacts выбранного провайдера: у каждого AI/Last.fm свой слот EEPROM.
+const char* Config::trackFactsKeyFor(uint8_t prov) const {
+  switch (prov) {
+    case 0: return store.geminiApiKey;
+    case 1: return store.trackFactsKeyDeepSeek;
+    case 3: return store.trackFactsKeyLastFm;
+    case 4: return store.trackFactsKeyGroq;
+    default: return "";
+  }
+}
+
+void Config::setTrackFactsKeyFor(uint8_t prov, const char *val){
+  const char* v = val ? val : "";
+  switch (prov) {
+    case 0: saveValue(store.geminiApiKey, v, GEMINI_KEY_LENGTH); break;
+    case 1: saveValue(store.trackFactsKeyDeepSeek, v, GEMINI_KEY_LENGTH); break;
+    case 3: saveValue(store.trackFactsKeyLastFm, v, GEMINI_KEY_LENGTH); break;
+    case 4: saveValue(store.trackFactsKeyGroq, v, GEMINI_KEY_LENGTH); break;
+    default: return;
+  }
+  display.putRequest(NEWMODE, CLEAR);
+  display.putRequest(NEWMODE, PLAYER);
 }
 
 void Config::setTrackFactsProvider(uint8_t val){
@@ -4698,6 +4747,10 @@ void Config::setDefaults() {
   memset(store.trackFactsProxyGemini, 0, TRACKFACTS_PROXY_URL_LENGTH);
   memset(store.trackFactsProxyGroq, 0, TRACKFACTS_PROXY_URL_LENGTH);
   memset(store.trackFactsProxyDeepSeek, 0, TRACKFACTS_PROXY_URL_LENGTH);
+  // Отдельные API-ключи DeepSeek/Groq/Last.fm — пусто (слот Gemini = geminiApiKey выше)
+  memset(store.trackFactsKeyDeepSeek, 0, GEMINI_KEY_LENGTH);
+  memset(store.trackFactsKeyGroq, 0, GEMINI_KEY_LENGTH);
+  memset(store.trackFactsKeyLastFm, 0, GEMINI_KEY_LENGTH);
   // Sleep Timer all off - по умолчанию выключен
   store.sleepTimerAllOff = false;
   // По умолчанию плеер не играл — автостарт запрещён

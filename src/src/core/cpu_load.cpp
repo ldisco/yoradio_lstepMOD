@@ -82,7 +82,19 @@ int webui_freertos_cpu_percent(void) {
   return pct;
 }
 
+int webui_cpu_percent_cached(uint32_t maxAgeMs) {
+  // Только чтение кэша: int/uint32_t на ESP32 читаются атомарно.
+  const uint32_t at = s_lastSampleMs;
+  if (at == 0u || (uint32_t)(millis() - at) > maxAgeMs) return -1;
+  return s_lastPct;
+}
+
 #else
+
+int webui_cpu_percent_cached(uint32_t maxAgeMs) {
+  (void)maxAgeMs;
+  return -1;
+}
 
 int webui_freertos_cpu_percent(void) {
   // Фича выключена в myoptions или сборка без CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS.

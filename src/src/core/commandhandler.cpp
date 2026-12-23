@@ -259,8 +259,15 @@ bool CommandHandler::exec(const char *command, const char *value, uint8_t cid) {
       Serial.println("[CMD] applytrackfacts received placeholder, ignoring key update");
       return true;
     }
-    config.setGeminiApiKey(value);
-    trackFactsPlugin.setGeminiApiKey(config.store.geminiApiKey);
+    // Ключ — в слот текущего провайдера (WebUI шлёт trackfactsprovider раньше в той же пачке).
+    const uint8_t prov = config.store.trackFactsProvider;
+    if (prov == 2 || prov > 4) {
+      Serial.printf("[CMD] applytrackfacts ignored for provider=%u\n", (unsigned)prov);
+      return true;
+    }
+    config.setTrackFactsKeyFor(prov, value);
+    trackFactsPlugin.reloadApiKeys();
+    Serial.printf("[CMD] applytrackfacts(provider=%u) len=%u\n", (unsigned)prov, (unsigned)strlen(value));
     return true; 
   }
   // URL VPS-прокси: сохраняем в поле текущего провайдера (0=Gemini, 1=DeepSeek, 4=Groq).

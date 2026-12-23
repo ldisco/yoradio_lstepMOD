@@ -991,6 +991,13 @@ void Display::loop() {
           break;
         case NEWSTATION:
           if (displayIsTouchStickyMode(_mode)) break;
+          /*
+           * До _start() (_bootStep < 2) виджет _meta ещё не из _buildPager() —
+           * setText пишет в мусор → StoreProhibited. Boot в SD без карты →
+           * changeMode(WEB) шлёт NEWSTATION раньше старта экрана.
+           * Пропуск безопасен: _start() сам вызовет _station() с актуальным именем.
+           */
+          if (_bootStep < 2) break;
           _station();
           break;
         case NEXTSTATION:

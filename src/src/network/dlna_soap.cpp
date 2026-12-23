@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_soap.h"
 
 #include <HTTPClient.h>
@@ -176,3 +179,4 @@ DlnaBrowseResult DlnaSoap::browse(const String& controlUrl, const String& object
   result.ok = true; // 0 записей — просто пустая папка, это не ошибка
   return result;
 }
+#endif // USE_DLNA

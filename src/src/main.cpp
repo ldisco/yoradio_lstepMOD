@@ -248,7 +248,7 @@ void setup() {
   pluginsManager::getInstance().on_setup();
 
   trackFactsPlugin.setEnabled(config.store.trackFactsEnabled);
-  trackFactsPlugin.setGeminiApiKey(String(config.store.geminiApiKey));
+  trackFactsPlugin.reloadApiKeys();
   trackFactsPlugin.setLanguage(static_cast<FactLanguage>(config.store.trackFactsLang));
   uint8_t factCount = config.store.trackFactsCount;
   if (factCount == 0 || factCount > TRACKFACTS_CONFIG_COUNT_MAX) factCount = 1;

@@ -1,3 +1,6 @@
+// USE_DLNA задаётся в myoptions через options.h — макрос должен быть виден ДО #ifdef ниже.
+#include "../core/options.h"
+#ifdef USE_DLNA
 #include "dlna_desc.h"
 
 DlnaDesc dlnaDesc;
@@ -48,3 +51,4 @@ DlnaDescResult DlnaDesc::parse(const String& xml) {
   result.ok = result.controlUrl.length() > 0;
   return result;
 }
+#endif // USE_DLNA
