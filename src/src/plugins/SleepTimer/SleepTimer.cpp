@@ -12,9 +12,8 @@
 volatile bool g_sleepTimerShutdown = false; // Флаг блокировки автоповтора и автозапуска во время отключения по таймеру сна.
 
 // Таблица пресетов таймера сна в минутах.
-// Первый пресет = 2 минуты (для отладки), далее стандартные значения.
-// [DEBUG] Для отладки первый пресет = 2мин. В продакшне заменить 2 на 15.
-static const uint16_t kSleepPresets[] = {0, 2, 30, 45, 60, 90, 120};
+// Первый рабочий пресет — 15 минут, далее 30 / 45 / 60 / 90 / 120.
+static const uint16_t kSleepPresets[] = {0, 15, 30, 45, 60, 90, 120};
 static const uint8_t kSleepPresetsCount = sizeof(kSleepPresets) / sizeof(kSleepPresets[0]);
 
 SleepTimer::SleepTimer()
